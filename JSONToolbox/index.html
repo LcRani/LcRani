@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>JSON Toolbox</title>
+<style>
+:root{--bg:#f6f7f9;--sf:#fff;--tx:#1b1f24;--mu:#6a737d;--bd:#d8dce1;--ac:#2563eb;--ac2:#fff;--er:#c62828;--ok:#2e7d32;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14171b;--sf:#1d2127;--tx:#e6e8eb;--mu:#8b949e;--bd:#343a42;--ac:#5b9dff;--ac2:#0b1220;--er:#ff7b72;--ok:#6fcf7f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#14171b;--sf:#1d2127;--tx:#e6e8eb;--mu:#8b949e;--bd:#343a42;--ac:#5b9dff;--ac2:#0b1220;--er:#ff7b72;--ok:#6fcf7f;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--bd);background:var(--sf);flex-wrap:wrap}
+h1{font-size:17px;margin:0;font-weight:650}
+.sp{flex:1}
+.bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+button,select{font:inherit;color:var(--tx);background:var(--sf);border:1px solid var(--bd);border-radius:6px;padding:6px 11px;cursor:pointer}
+button:hover{border-color:var(--ac)}
+button.on{background:var(--ac);color:var(--ac2);border-color:var(--ac)}
+.lbl{color:var(--mu);font-size:12px;margin-right:2px}
+main{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px 16px;height:calc(100vh - 118px);min-height:420px}
+@media(max-width:800px){main{grid-template-columns:1fr;height:auto}.pane{height:50vh}}
+.pane{display:flex;flex-direction:column;background:var(--sf);border:1px solid var(--bd);border-radius:8px;min-width:0;overflow:hidden}
+.ph{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--bd);flex-wrap:wrap}
+.ph b{font-weight:600}
+textarea{flex:1;width:100%;border:0;outline:0;resize:none;padding:10px;background:transparent;color:var(--tx);font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;tab-size:2;white-space:pre;overflow:auto}
+#st{padding:6px 12px;font-size:12px;color:var(--mu);min-height:30px}
+#st.err{color:var(--er)}#st.ok{color:var(--ok)}
+.drop{outline:2px dashed var(--ac);outline-offset:-4px}
+.badge{font-size:11px;padding:1px 7px;border-radius:10px;border:1px solid var(--bd);color:var(--mu)}
+</style></head>
+<body>
+<header>
+<h1>JSON Toolbox</h1>
+<span class="badge" id="fmt">no input</span>
+<div class="sp"></div>
+<div class="bar"><span class="lbl">Indent</span>
+<select id="ind"><option value="2">2 spaces</option><option value="4">4 spaces</option><option value="t">Tab</option></select>
+<label class="lbl"><input type="checkbox" id="srt"> sort keys</label>
+<button id="th">Theme</button></div>
+</header>
+<div id="st">Paste JSON, JSONL or a Python dict, or drop a file.</div>
+<main>
+<section class="pane" id="inp"><div class="ph"><b>Input</b>
+<button id="open">Open file</button><button id="clr">Clear</button><button id="swap" title="Use output as input">⇄ Use output as input</button>
+<input type="file" id="file" hidden accept=".json,.jsonl,.ndjson,.txt,.py,.log">
+</div><textarea id="in" spellcheck="false" placeholder="{&quot;a&quot;: 1}  |  {'a': True, 'b': None}  |  one JSON object per line"></textarea></section>
+<section class="pane"><div class="ph"><b>Output</b>
+<div class="bar" id="modes"></div><div class="sp"></div>
+<button id="cp">Copy</button><button id="dl">Download</button></div>
+<textarea id="out" spellcheck="false" readonly></textarea></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const MODES=[["pretty","Format"],["min","Minify"],["xml","XML"],["csv","CSV"],["yaml","YAML"],["py","Python"],["jsonl","JSONL"]];
+const EXT={pretty:"json",min:"json",xml:"xml",csv:"csv",yaml:"yaml",py:"py",jsonl:"jsonl"};
+let mode="pretty",out="";
+
+/* ---------- Python literal parser ---------- */
+function parsePy(s){
+  let i=0;
+  const ws=()=>{while(i<s.length){if(/\s/.test(s[i]))i++;else if(s[i]==="#"){while(i<s.length&&s[i]!=="\n")i++}else break}};
+  const fail=m=>{const l=s.slice(0,i).split("\n");throw new Error(m+" (line "+l.length+", col "+(l[l.length-1].length+1)+")")};
+  function str(){
+    let pre="";while(/[rRbBuUfF]/.test(s[i]))pre+=s[i++];
+    const raw=/r/i.test(pre);let q=s[i];
+    const tri=s.substr(i,3)===q.repeat(3);
+    i+=tri?3:1;let r="";
+    for(;;){
+      if(i>=s.length)fail("Unterminated string");
+      const c=s[i];
+      if(tri?s.substr(i,3)===q.repeat(3):c===q){i+=tri?3:1;break}
+      if(c==="\\"&&!raw){
+        const n=s[i+1];i+=2;
+        const m={n:"\n",t:"\t",r:"\r","\\":"\\","'":"'",'"':'"',0:"\0",b:"\b",f:"\f",a:"\x07",v:"\v"};
+        if(n==="x"){r+=String.fromCharCode(parseInt(s.substr(i,2),16));i+=2}
+        else if(n==="u"){r+=String.fromCharCode(parseInt(s.substr(i,4),16));i+=4}
+        else if(n==="U"){r+=String.fromCodePoint(parseInt(s.substr(i,8),16));i+=8}
+        else if(n==="\n"){}
+        else r+=n in m?m[n]:"\\"+n;
+      }else{r+=c;i++}
+    }
+    return r;
+  }
+  function list(close){
+    const a=[];i++;
+    for(;;){ws();if(s[i]===close){i++;return a}a.push(val());ws();
+      if(s[i]===",")i++;else if(s[i]!==close)fail("Expected ',' or '"+close+"'")}
+  }
+  function obj(){
+    i++;ws();const o={};
+    if(s[i]==="}"){i++;return o}
+    const first=val();ws();
+    if(s[i]!==":"){ // set literal
+      const a=[first];if(s[i]===",")i++;
+      for(;;){ws();if(s[i]==="}"){i++;return a}a.push(val());ws();if(s[i]===",")i++;else if(s[i]!=="}")fail("Expected ',' or '}'")}
+    }
+    let k=first;
+    for(;;){
+      i++;ws();o[String(k)]=val();ws();
+      if(s[i]===",")i++;
+      ws();if(s[i]==="}"){i++;return o}
+      k=val();ws();if(s[i]!==":")fail("Expected ':'");
+    }
+  }
+  function val(){
+    ws();const c=s[i];
+    if(c===undefined)fail("Unexpected end");
+    if(c==="{")return obj();
+    if(c==="[")return list("]");
+    if(c==="("){const a=list(")");return a}
+    if(/['"]/.test(c)||/^[rRbBuUfF]{1,2}['"]/.test(s.substr(i,3)))return str();
+    const m=s.slice(i).match(/^(?:[-+]?(?:\d[\d_]*\.?\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?|inf|Infinity|nan|NaN)|True|False|None|true|false|null)/);
+    if(!m)fail("Unexpected character '"+c+"'");
+    i+=m[0].length;const t=m[0];
+    if(t==="True"||t==="true")return true;
+    if(t==="False"||t==="false")return false;
+    if(t==="None"||t==="null")return null;
+    const n=Number(t.replace(/_/g,"").replace(/^\+/,"").replace(/^(-?)inf$/,"$1Infinity").replace(/nan/i,"NaN"));
+    return n;
+  }
+  const v=val();ws();if(i<s.length)fail("Unexpected trailing content");return v;
+}
+const any=t=>{try{return[JSON.parse(t),"JSON"]}catch(e){return[parsePy(t),"Python"]}};
+function parseInput(t){
+  t=t.replace(/^\uFEFF/,"").trim();
+  if(!t)return null;
+  try{return{data:JSON.parse(t),kind:"JSON"}}catch(e1){
+    const lines=t.split(/\r?\n/).filter(l=>l.trim());
+    if(lines.length>1){
+      try{const r=lines.map(l=>any(l)[0]);
+        const k=lines.some(l=>{try{JSON.parse(l);return false}catch(e){return true}})?"Python lines":"JSONL";
+        return{data:r,kind:k,multi:true}}catch(e){}
+    }
+    try{return{data:parsePy(t),kind:"Python"}}catch(e2){
+      throw new Error(e1.message+" — also not valid Python literal: "+e2.message)}
+  }
+}
+
+/* ---------- converters ---------- */
+const sortK=v=>Array.isArray(v)?v.map(sortK):v&&typeof v==="object"?Object.fromEntries(Object.keys(v).sort().map(k=>[k,sortK(v[k])])):v;
+const isO=v=>v&&typeof v==="object"&&!Array.isArray(v);
+function toXml(v,ind){
+  const nm=k=>{k=String(k).replace(/[^\w.\-]/g,"_");return/^[A-Za-z_]/.test(k)?k:"_"+k};
+  const esc=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  const el=(k,x,d)=>{
+    const p=ind.repeat(d),n=nm(k);
+    if(x===null)return p+"<"+n+" nil=\"true\"/>\n";
+    if(Array.isArray(x)){if(!x.length)return p+"<"+n+"/>\n";return p+"<"+n+">\n"+x.map(e=>el("item",e,d+1)).join("")+p+"</"+n+">\n"}
+    if(isO(x)){const ks=Object.keys(x);if(!ks.length)return p+"<"+n+"/>\n";return p+"<"+n+">\n"+ks.map(q=>el(q,x[q],d+1)).join("")+p+"</"+n+">\n"}
+    return p+"<"+n+">"+esc(x)+"</"+n+">\n";
+  };
+  return '<?xml version="1.0" encoding="UTF-8"?>\n'+el("root",v,0);
+}
+function flat(v,pre,o){
+  if(Array.isArray(v)){if(!v.length&&pre)o[pre]="[]";v.forEach((x,i)=>flat(x,pre?pre+"."+i:String(i),o))}
+  else if(isO(v)){const k=Object.keys(v);if(!k.length&&pre)o[pre]="{}";k.forEach(q=>flat(v[q],pre?pre+"."+q:q,o))}
+  else o[pre||"value"]=v;
+  return o;
+}
+function toCsv(v){
+  const rows=(Array.isArray(v)?v:[v]).map(r=>flat(r,"",{}));
+  const h=[...new Set(rows.flatMap(Object.keys))];
+  const c=x=>{if(x==null)return"";x=String(x);return/[",\r\n]/.test(x)?'"'+x.replace(/"/g,'""')+'"':x};
+  return[h.map(c).join(","),...rows.map(r=>h.map(k=>c(r[k])).join(","))].join("\n");
+}
+function toYaml(v,ind){
+  const sc=x=>{
+    if(x===null)return"null";if(typeof x!=="string")return String(x);
+    if(/^[A-Za-z_][\w .\/@-]*$/.test(x)&&!/^(true|false|null|yes|no|on|off|y|n|~)$/i.test(x)&&!/\s$/.test(x))return x;
+    return JSON.stringify(x)};
+  const key=k=>/^[A-Za-z_][\w.-]*$/.test(k)?k:JSON.stringify(k);
+  const emp=x=>Array.isArray(x)?!x.length:isO(x)&&!Object.keys(x).length;
+  const inl=x=>Array.isArray(x)?"[]":"{}";
+  function go(x,d){
+    const p=ind.repeat(d);
+    if(Array.isArray(x))return x.map(e=>{
+      if(typeof e!=="object"||e===null||emp(e))return p+"- "+(emp(e)?inl(e):sc(e))+"\n";
+      const s=go(e,d+1);return p+"- "+s.slice((d+1)*ind.length);
+    }).join("");
+    return Object.keys(x).map(k=>{
+      const e=x[k];
+      if(typeof e!=="object"||e===null||emp(e))return p+key(k)+": "+(emp(e)?inl(e):sc(e))+"\n";
+      return p+key(k)+":\n"+go(e,d+1);
+    }).join("");
+  }
+  if(typeof v!=="object"||v===null||emp(v))return(emp(v)?inl(v):sc(v))+"\n";
+  return go(v,0);
+}
+function toPy(v,ind,d=0){
+  const p=ind.repeat(d+1),q=ind.repeat(d);
+  if(v===null)return"None";if(v===true)return"True";if(v===false)return"False";
+  if(typeof v==="string"){const s=JSON.stringify(v).slice(1,-1).replace(/\\"/g,'"').replace(/'/g,"\\'");return"'"+s+"'"}
+  if(typeof v!=="object")return String(v);
+  if(Array.isArray(v))return v.length?"[\n"+v.map(x=>p+toPy(x,ind,d+1)).join(",\n")+"\n"+q+"]":"[]";
+  const k=Object.keys(v);
+  return k.length?"{\n"+k.map(x=>p+toPy(x,"",0)+": "+toPy(v[x],ind,d+1)).join(",\n")+"\n"+q+"}":"{}";
+}
+
+/* ---------- main ---------- */
+function indent(){const v=$("ind").value;return v==="t"?"\t":" ".repeat(+v)}
+function status(m,c){$("st").textContent=m;$("st").className=c||""}
+function run(){
+  const t=$("in").value;
+  if(!t.trim()){out="";$("out").value="";$("fmt").textContent="no input";status("Paste JSON, JSONL or a Python dict, or drop a file.");return}
+  try{
+    const r=parseInput(t);let d=r.data;
+    if($("srt").checked)d=sortK(d);
+    const ind=indent();
+    $("fmt").textContent="detected: "+r.kind;
+    const many=r.multi?d.length:1;
+    switch(mode){
+      case"pretty":out=JSON.stringify(d,null,ind);break;
+      case"min":out=r.multi?d.map(x=>JSON.stringify(x)).join("\n"):JSON.stringify(d);break;
+      case"xml":out=toXml(d,ind);break;
+      case"csv":out=toCsv(d);break;
+      case"yaml":out=toYaml(d,ind);break;
+      case"py":out=toPy(d,ind);break;
+      case"jsonl":out=(Array.isArray(d)?d:[d]).map(x=>JSON.stringify(x)).join("\n");break;
+    }
+    $("out").value=out;
+    status("Valid "+r.kind+(r.multi?" — "+many+" records":"")+" · "+t.length.toLocaleString()+" → "+out.length.toLocaleString()+" chars","ok");
+  }catch(e){out="";$("out").value="";$("fmt").textContent="invalid";status("Error: "+e.message,"err")}
+}
+MODES.forEach(([k,l])=>{const b=document.createElement("button");b.textContent=l;b.dataset.m=k;if(k===mode)b.className="on";
+  b.onclick=()=>{mode=k;document.querySelectorAll("#modes button").forEach(x=>x.className=x.dataset.m===k?"on":"");run()};$("modes").append(b)});
+let tm;$("in").oninput=()=>{clearTimeout(tm);tm=setTimeout(run,200)};
+$("ind").onchange=$("srt").onchange=run;
+$("clr").onclick=()=>{$("in").value="";run()};
+$("swap").onclick=()=>{if(out){$("in").value=out;run()}};
+$("open").onclick=()=>$("file").click();
+const load=f=>{if(f){const r=new FileReader();r.onload=()=>{$("in").value=r.result;run()};r.readAsText(f)}};
+$("file").onchange=e=>{load(e.target.files[0]);e.target.value=""};
+const ip=$("inp");
+["dragover","dragenter"].forEach(n=>ip.addEventListener(n,e=>{e.preventDefault();ip.classList.add("drop")}));
+["dragleave","drop"].forEach(n=>ip.addEventListener(n,e=>{e.preventDefault();ip.classList.remove("drop")}));
+ip.addEventListener("drop",e=>load(e.dataTransfer.files[0]));
+$("cp").onclick=async()=>{try{await navigator.clipboard.writeText(out)}catch(e){$("out").select();document.execCommand("copy")}status("Copied to clipboard","ok")};
+$("dl").onclick=()=>{if(!out)return;const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([out],{type:"text/plain"}));a.download="output."+EXT[mode];a.click();URL.revokeObjectURL(a.href)};
+$("th").onclick=()=>{const r=document.documentElement,dk=getComputedStyle(r).colorScheme==="dark";r.dataset.theme=dk?"light":"dark"};
+</script>
+</body></html>

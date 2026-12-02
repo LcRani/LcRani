@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Treemap des chaînes aimées — fichiers fusionnés</title>
+<style>
+:root{--bg:#f3f5f7;--panel:#fff;--ink:#14181f;--mute:#5d6674;--line:#d5dae1;--acc:#d6204a;--bar:#2563eb}
+@media(prefers-color-scheme:dark){:root{--bg:#101318;--panel:#181c23;--ink:#e8ebf0;--mute:#98a1b0;--line:#2b313b;--acc:#ff5a7d;--bar:#6b9bff}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Segoe UI",system-ui,sans-serif}header,main{max-width:1400px;margin:auto;padding:16px 20px}h1{font:700 26px/1.1 Georgia,serif;margin:8px 0 2px}p{margin:4px 0;color:var(--mute)}.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin-bottom:14px}.row{display:flex;flex-wrap:wrap;gap:14px;align-items:end}.row label{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--mute)}button,input{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 10px}button{cursor:pointer}button:hover{border-color:var(--acc)}button.main{background:var(--acc);border-color:var(--acc);color:white}input[type=number]{width:100px}#stage{height:62vh;min-height:360px;position:relative;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}canvas{display:block;width:100%;height:100%}#stats{font-size:13px;color:var(--mute);margin:8px 0}#msg{white-space:pre-wrap}#tip{position:fixed;pointer-events:none;background:#000d;color:white;padding:5px 9px;border-radius:5px;font-size:13px;display:none;z-index:9}.hide{display:none}
+</style>
+</head>
+<body>
+<header><h1>Treemap des chaînes que vous avez aimées</h1><p>Chargez un ou plusieurs exports CSV : leurs vidéos aimées seront regroupées comme dans un seul fichier.</p></header>
+<main>
+<section class="card">
+  <div class="row">
+    <label>Fichiers CSV (sélection multiple)<input type="file" id="csv" accept=".csv,text/csv" multiple></label>
+    <button id="clear">Effacer les fichiers</button>
+  </div>
+  <p id="msg" aria-live="polite">Sélectionnez un ou plusieurs fichiers CSV exportés depuis Google Mon activité.</p>
+</section>
+<section class="card hide" id="controls"><div class="row">
+  <label>Du<input type="date" id="from"></label><label>Au<input type="date" id="to"></label>
+  <label>J’aime min. par chaîne<input type="number" id="minC" min="1" value="5"></label>
+  <label>J’aime max. par chaîne<input type="number" id="maxC" min="1" placeholder="illimité"></label>
+  <button class="main" id="apply">Appliquer</button><button id="all">Tout l’historique</button>
+</div><div id="stats"></div></section>
+<div id="stage" class="hide"><canvas id="tm"></canvas></div>
+<p id="hint" class="hide">Survolez une chaîne pour voir le nombre de « j’aime ».</p>
+</main><div id="tip"></div>
+<script>
+const $=id=>document.getElementById(id);let rows=[],names={},nodes=[],rects=[],W=0,H=0,dpr=1;
+function parseCSV(text){text=text.replace(/^\uFEFF/,"");const out=[];let row=[],field="",quoted=false;for(let i=0;i<text.length;i++){const c=text[i];if(quoted){if(c==='"'){if(text[i+1]==='"'){field+='"';i++}else quoted=false}else field+=c}else if(c==='"')quoted=true;else if(c===';'){row.push(field);field=""}else if(c==='\n'){row.push(field);out.push(row);row=[];field=""}else if(c!=='\r')field+=c}if(field||row.length){row.push(field);out.push(row)}return out}
+async function readFile(file){const table=parseCSV(await file.text());if(!table.length)throw Error(`${file.name}: fichier vide.`);const header=table.shift().map(x=>x.trim());const ix=n=>header.indexOf(n);const s=ix('status'),d=ix('date'),c=ix('channelcode'),n=ix('channelname');if([s,d,c,n].some(i=>i<0))throw Error(`${file.name}: colonnes status/date/channelcode/channelname introuvables.`);return table.filter(r=>r[s]==='like'&&r[c]&&r[d]).map(r=>({d:r[d].trim(),cc:r[c].trim(),cn:(r[n]||'').replace(/003b/g,';').trim()}))}
+$('csv').onchange=async e=>{const files=[...e.target.files];if(!files.length)return;$('msg').textContent=`Lecture de ${files.length} fichier(s)…`;try{const results=await Promise.all(files.map(readFile));const combined=results.flat();if(!combined.length)throw Error('Aucun « j’aime » valide trouvé dans les fichiers sélectionnés.');/* Avoid double-counting rows repeated across overlapping exports. */const seen=new Set();rows=combined.filter(r=>{const k=[r.cc,r.d].join('\u001f');if(seen.has(k))return false;seen.add(k);return true});names={};rows.forEach(r=>{if(!names[r.cc]||(!names[r.cc]&&r.cn))names[r.cc]=r.cn||r.cc});rows.sort((a,b)=>a.d.localeCompare(b.d));const min=rows[0].d.slice(0,10),max=rows[rows.length-1].d.slice(0,10);$('from').min=min;$('from').max=max;$('to').min=min;$('to').max=max;$('from').value=min;$('to').value=max;$('controls').classList.remove('hide');$('stage').classList.remove('hide');$('hint').classList.remove('hide');$('msg').textContent=`${files.length} fichier(s) fusionné(s) : ${rows.length} vidéos aimées, ${Object.keys(names).length} chaînes, du ${min} au ${max}. Les lignes identiques (même chaîne et date) répétées entre exports ne sont comptées qu’une fois.`;build()}catch(err){rows=[];$('msg').textContent=err.message}};
+$('clear').onclick=()=>{rows=[];names={};nodes=[];rects=[];$('csv').value='';$('controls').classList.add('hide');$('stage').classList.add('hide');$('hint').classList.add('hide');$('msg').textContent='Sélectionnez un ou plusieurs fichiers CSV exportés depuis Google Mon activité.'};$('apply').onclick=build;$('all').onclick=()=>{if(!rows.length)return;$('from').value=$('from').min;$('to').value=$('to').max;build()};addEventListener('resize',()=>{if(rows.length)build()});
+function build(){if(!rows.length)return;const from=$('from').value,to=$('to').value,count={};rows.forEach(r=>{const day=r.d.slice(0,10);if(day>=from&&day<=to)count[r.cc]=(count[r.cc]||0)+1});const min=+$('minC').value||1,max=+$('maxC').value||Infinity;nodes=Object.entries(count).filter(([,n])=>n>=min&&n<=max).map(([cc,v])=>({cc,v,name:names[cc]||cc})).sort((a,b)=>b.v-a.v);$('stats').textContent=`${Object.values(count).reduce((a,b)=>a+b,0)} j’aime sur la période, ${Object.keys(count).length} chaînes, ${nodes.length} affichées.`;fit()}
+function layout(items,x,y,w,h){const total=items.reduce((s,i)=>s+i.v,0);if(!total||!w||!h)return[];const scale=w*h/total,out=[];let i=0;while(i<items.length){const side=Math.min(w,h);let sum=0,k=i,worst=Infinity;for(;k<items.length;k++){const a=items[k].v*scale,next=sum+a,largest=items[i].v*scale,smallest=a,score=Math.max(side*side*largest/(next*next),next*next/(side*side*smallest));if(score>worst)break;worst=score;sum=next}if(k===i){k=i+1;sum=items[i].v*scale}if(w>=h){const cw=sum/h;let yy=y;for(let j=i;j<k;j++){const hh=items[j].v*scale/cw;out.push({d:items[j],x,y:yy,w:cw,h:hh});yy+=hh}x+=cw;w-=cw}else{const rh=sum/w;let xx=x;for(let j=i;j<k;j++){const ww=items[j].v*scale/rh;out.push({d:items[j],x:xx,y,w:ww,h:rh});xx+=ww}y+=rh;h-=rh}i=k}return out}
+function fit(){const c=$('tm'),b=$('stage').getBoundingClientRect();dpr=devicePixelRatio||1;W=b.width;H=b.height;c.width=W*dpr;c.height=H*dpr;rects=layout(nodes,0,0,W,H);draw()}
+function hue(s){let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))%360;return h}
+function draw(){const g=$('tm').getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);if(!rects.length){g.fillStyle='#888';g.textAlign='center';g.font='15px sans-serif';g.fillText('Aucune chaîne ne correspond à ces filtres.',W/2,H/2);return}for(const r of rects){g.fillStyle=`hsl(${hue(r.d.cc)} 48% 34%)`;g.fillRect(r.x,r.y,r.w,r.h);g.strokeStyle='rgba(0,0,0,.5)';g.strokeRect(r.x+.5,r.y+.5,r.w-1,r.h-1);if(r.w>80&&r.h>38){g.fillStyle='#fff';g.font='600 14px sans-serif';g.textAlign='left';g.textBaseline='top';g.save();g.beginPath();g.rect(r.x,r.y,r.w,r.h);g.clip();g.fillText(r.d.name,r.x+8,r.y+8,r.w-16);g.font='12px sans-serif';g.fillText(`${r.d.v} j’aime`,r.x+8,r.y+27,r.w-16);g.restore()}}}
+$('tm').onmousemove=e=>{const b=$('tm').getBoundingClientRect(),x=e.clientX-b.left,y=e.clientY-b.top,r=rects.find(a=>x>=a.x&&x<a.x+a.w&&y>=a.y&&y<a.y+a.h),tip=$('tip');if(r){tip.style.display='block';tip.style.left=e.clientX+14+'px';tip.style.top=e.clientY+14+'px';tip.textContent=`${r.d.name} : ${r.d.v} j’aime`}else tip.style.display='none'};$('tm').onmouseleave=()=>$('tip').style.display='none';
+</script>
+</body>
+</html>
